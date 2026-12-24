@@ -340,8 +340,9 @@ const el = {
   romRememberNote: $("#rom-remember-note"),
   setRomRemember: $("#set-rom-remember"),
   setRomRememberNote: $("#set-rom-remember-note"),
+  fullscreenBtnWrap: $("#fullscreen-btn-wrap"),
+  btnFullscreen: $("#btn-fullscreen"),
   fullscreenHint: $("#fullscreen-hint"),
-  fullscreenHintBtn: $("#fullscreen-hint-btn"),
   fullscreenHintTip: $("#fullscreen-hint-tip"),
   fullscreenHintDismiss: $("#fullscreen-hint-dismiss"),
   setFullscreenRow: $("#set-fullscreen-row"),
@@ -623,6 +624,10 @@ async function toggleFullscreen() {
   }
 }
 
+let fullscreenHoldCtrl = null;
+let fullscreenBtnWasShown = false;
+let fullscreenAutoHintTimer = 0;
+
 function renderFullscreenUi() {
   const standalone = isStandalonePwa();
   const fsActive = isFullscreenActive();
@@ -635,22 +640,42 @@ function renderFullscreenUi() {
     el.setFullscreenBtn.querySelector("use")?.setAttribute("href", fsActive ? "#i-fullscreen-exit" : "#i-fullscreen");
   }
 
-  if (el.fullscreenHint && el.fullscreenHintBtn && el.fullscreenHintTip) {
-    if (standalone || fsActive || store.get().fullscreenHintDismissed) {
+  const canShowQuickbarFs = !standalone && !fsActive && canFs;
+  if (el.fullscreenBtnWrap) {
+    el.fullscreenBtnWrap.hidden = !canShowQuickbarFs;
+  }
+
+  const activelyVisible =
+    canShowQuickbarFs &&
+    Boolean(state.rom) &&
+    !state.gateOpen &&
+    state.view === "player" &&
+    mode() === "compact" &&
+    matchMedia("(orientation: landscape)").matches;
+
+  if (activelyVisible && !fullscreenBtnWasShown) {
+    fullscreenBtnWasShown = true;
+    clearTimeout(fullscreenAutoHintTimer);
+    fullscreenAutoHintTimer = setTimeout(() => {
+      if (fullscreenHoldCtrl && !isFullscreenActive() && !isStandalonePwa()) {
+        fullscreenHoldCtrl.showHint(3200);
+      }
+    }, 240);
+  } else if (!activelyVisible) {
+    fullscreenBtnWasShown = false;
+    clearTimeout(fullscreenAutoHintTimer);
+    if (el.fullscreenBtnWrap) el.fullscreenBtnWrap.classList.remove("show-hint");
+  }
+
+  // Fallback text-only pill ONLY on browsers without Fullscreen API (iOS Safari / iOS WebKit)
+  if (el.fullscreenHint && el.fullscreenHintTip) {
+    if (standalone || fsActive || canFs || store.get().fullscreenHintDismissed) {
       el.fullscreenHint.hidden = true;
-    } else if (canFs) {
-      el.fullscreenHint.hidden = false;
-      el.fullscreenHintBtn.hidden = false;
-      el.fullscreenHintTip.hidden = true;
     } else if (bp.isSafari) {
       el.fullscreenHint.hidden = false;
-      el.fullscreenHintBtn.hidden = true;
-      el.fullscreenHintTip.hidden = false;
       el.fullscreenHintTip.textContent = "Tap aA → Hide Toolbar, or Share → Add to Home Screen";
     } else if (bp.isIos) {
       el.fullscreenHint.hidden = false;
-      el.fullscreenHintBtn.hidden = true;
-      el.fullscreenHintTip.hidden = false;
       el.fullscreenHintTip.textContent = "Share → Add to Home Screen for full screen";
     } else {
       el.fullscreenHint.hidden = true;
@@ -1035,6 +1060,7 @@ function layoutCompact() {
   const s = fitScale(Math.max(box.w - 2, 120), Math.max(box.h - 2, 90), trimY);
   applyMetrics(metrics(s, trimY), box);
   syncScaleReadouts();
+  renderFullscreenUi();
 }
 
 function layoutFloat() {
@@ -1528,6 +1554,45 @@ el.btnHand.addEventListener("pointerup", (e) => {
 });
 el.btnHand.addEventListener("pointercancel", () => endHandHold());
 el.btnHand.addEventListener("contextmenu", (e) => e.preventDefault());
+(function bindFullscreenHold() {
+  const btn = el.btnFullscreen;
+  const wrap = el.fullscreenBtnWrap;
+  if (!btn || !wrap) return;
+  const st = { active: false, id: null, timer: 0, hintTimer: 0, sx: 0, sy: 0, triggered: false };
+  const showHint = (ms = 1600) => {
+    wrap.classList.add("show-hint");
+    clearTimeout(st.hintTimer);
+    st.hintTimer = setTimeout(() => wrap.classList.remove("show-hint"), ms);
+  };
+  const end = () => {
+    clearTimeout(st.timer); st.timer = 0;
+    if (st.id != null) { try { btn.releasePointerCapture(st.id); } catch {} }
+    st.active = false; st.id = null;
+    btn.classList.remove("is-holding");
+  };
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || st.active) return;
+    e.preventDefault();
+    st.active = true; st.id = e.pointerId; st.sx = e.clientX; st.sy = e.clientY; st.triggered = false;
+    try { btn.setPointerCapture(e.pointerId); } catch {}
+    wrap.classList.remove("show-hint");
+    btn.classList.add("is-holding");
+    st.timer = setTimeout(() => { st.triggered = true; end(); toggleFullscreen(); }, HOLD_MS);
+  });
+  btn.addEventListener("pointermove", (e) => {
+    if (!st.active || e.pointerId !== st.id) return;
+    if (Math.hypot(e.clientX - st.sx, e.clientY - st.sy) > 10) end();
+  });
+  btn.addEventListener("pointerup", (e) => {
+    if (!st.active || e.pointerId !== st.id) return;
+    const wasTriggered = st.triggered;
+    end();
+    if (!wasTriggered) showHint();
+  });
+  btn.addEventListener("pointercancel", end);
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  fullscreenHoldCtrl = { cancel: end, showHint };
+})();
 el.btnHand.addEventListener("keydown", (e) => {
   if ((e.key !== " " && e.key !== "Enter") || e.repeat) return;
   e.preventDefault();
@@ -2461,6 +2526,7 @@ async function mountAndBootRom(romBytes, romMeta, { showToast = false } = {}) {
   renderScreens();
   render();
   renderBackupControls();
+  renderFullscreenUi();
   startLoop();
   if (showToast) {
     toast(state.rememberRom ? "ROM verified · saved locally" : "ROM verified · loaded locally", "check");
@@ -2554,7 +2620,6 @@ async function handleRomFile(file) {
 el.romInput.addEventListener("change", () => handleRomFile(el.romInput.files?.[0]));
 el.romRememberCheck?.addEventListener("change", () => setRememberRom(el.romRememberCheck.checked));
 el.setRomRemember?.addEventListener("change", () => setRememberRom(el.setRomRemember.checked));
-el.fullscreenHintBtn?.addEventListener("click", () => toggleFullscreen());
 el.setFullscreenBtn?.addEventListener("click", () => toggleFullscreen());
 el.fullscreenHintDismiss?.addEventListener("click", () => {
   el.fullscreenHint.classList.add("is-dismissed");
