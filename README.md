@@ -2,7 +2,7 @@
 
 Clean-room, **100% client-side, zero-backend** Bring-Your-Own-ROM (BYOR) WebAssembly port of *Brain Age: Train Your Brain in Minutes a Day!* (Nintendo DS, USA Rev 1, Game Code `ANDE`), built on top of [`brainage-decomp`](https://github.com/rustygraham/brainage-decomp).
 
-> **Looking for the hosted playable version with Online Multiplayer?** Play it via [**`brainage-decomp-multiplayer`**](https://github.com/rustygraham/brainage-decomp-multiplayer) ([GitHub Pages](https://rustygraham.github.io/brainage-decomp-multiplayer/)). This repository is preserved as the standalone offline single-player port for anyone who wants a self-contained browser build with zero server infrastructure.
+> **Looking for the hosted playable version with Online Multiplayer?** Play it via [**`brainage-decomp-multiplayer`**](https://github.com/rustygraham/brainage-decomp-multiplayer) ([GitHub Pages](https://brainage.grahamrust.me/)). This repository is preserved as the standalone offline single-player port for anyone who wants a self-contained browser build with zero server infrastructure.
 
 ## Related Repositories
 
