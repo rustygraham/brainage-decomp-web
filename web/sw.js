@@ -10,7 +10,7 @@
  *   refresh on HTTPS hosts.
  */
 
-const CACHE_NAME = "brainage-pwa-v7";
+const CACHE_NAME = "brainage-pwa-v8";
 
 const SHELL_PATHS = [
   "./",
@@ -90,8 +90,10 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   const isNav = req.mode === "navigate";
+  const isCodeOrRuntime = /\.(?:html|js|css|wasm|json)$/i.test(url.pathname);
   const preferNetwork =
     isNav ||
+    isCodeOrRuntime ||
     req.cache === "reload" ||
     req.cache === "no-cache" ||
     isLocalHost(url.hostname);
