@@ -381,6 +381,9 @@ let romHeapPtr = 0;
 let currentRomBytes = null;
 let running = false;
 let rafId = 0;
+let activeLoopTick = null;
+let tabHidden = document.visibilityState === "hidden";
+let audioSuspendedForBg = false;
 let gameFramesCount = 0;
 let displayFramesCount = 0;
 let fpsLastTime = performance.now();
@@ -1198,7 +1201,8 @@ function onPillMove(e) {
   const dx = e.clientX - drag.sx;
   const dy = e.clientY - drag.sy;
   if (drag.phase === "pressing") {
-    if (Math.hypot(dx, dy) > SLOP_PX) cancelHold(true);
+    const slop = e.pointerType === "touch" ? 16 : SLOP_PX;
+    if (Math.hypot(dx, dy) > slop) cancelHold(true);
     return;
   }
   if (drag.phase !== "dragging") return;
@@ -1299,6 +1303,8 @@ el.movePill.addEventListener("pointercancel", onPillCancel);
 el.movePill.addEventListener("lostpointercapture", (e) => {
   if (drag.phase !== "idle") onPillCancel(e);
 });
+el.movePill.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+el.movePill.addEventListener("selectstart", (e) => e.preventDefault());
 el.movePill.addEventListener("contextmenu", (e) => e.preventDefault());
 el.movePill.addEventListener("keydown", (e) => {
   if (!isFloatInteractive()) return;
@@ -1397,7 +1403,8 @@ function onResizeMove(e) {
   const dx = e.clientX - resize.sx;
   const dy = e.clientY - resize.sy;
   if (resize.phase === "pressing") {
-    if (Math.hypot(dx, dy) > SLOP_PX) {
+    const slop = e.pointerType === "touch" ? 16 : SLOP_PX;
+    if (Math.hypot(dx, dy) > slop) {
       cancelResize(false);
       flashResizeHint("Hold to resize");
     }
@@ -1464,6 +1471,8 @@ el.resizeArc.addEventListener("pointercancel", () => cancelResize(false));
 el.resizeArc.addEventListener("lostpointercapture", () => {
   if (resize.phase !== "idle") cancelResize(false);
 });
+el.resizeArc.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+el.resizeArc.addEventListener("selectstart", (e) => e.preventDefault());
 el.resizeArc.addEventListener("contextmenu", (e) => e.preventDefault());
 el.resizeArc.addEventListener("keydown", (e) => {
   if (!isFloatInteractive()) return;
@@ -1538,11 +1547,34 @@ function endHandHold() {
   el.btnHand.classList.remove("is-holding");
 }
 
+function isPointerInHoldZone(button, e, sx, sy) {
+  const isTouch = e.pointerType === "touch";
+  const pad = isTouch ? 28 : 16;
+  const radius = isTouch ? 24 : 12;
+  const rect = button.getBoundingClientRect();
+  const inRect =
+    e.clientX >= rect.left - pad &&
+    e.clientX <= rect.right + pad &&
+    e.clientY >= rect.top - pad &&
+    e.clientY <= rect.bottom + pad;
+  if (inRect) return true;
+  return Math.hypot(e.clientX - sx, e.clientY - sy) <= radius;
+}
+
+const playerChromeEl = $("#player-chrome");
+if (playerChromeEl) {
+  playerChromeEl.addEventListener("contextmenu", (e) => e.preventDefault());
+  playerChromeEl.addEventListener("selectstart", (e) => e.preventDefault());
+}
+
+el.btnHand.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+el.btnHand.addEventListener("selectstart", (e) => e.preventDefault());
 el.btnHand.addEventListener("pointerdown", (e) => {
   if (e.pointerType === "mouse" && e.button !== 0) return;
   if (handHold.active) return;
   e.preventDefault();
-  el.btnHand.setPointerCapture(e.pointerId);
+  try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+  try { el.btnHand.setPointerCapture(e.pointerId); } catch {}
   Object.assign(handHold, { active: true, id: e.pointerId, sx: e.clientX, sy: e.clientY, triggered: false });
   el.handWrap.classList.remove("show-hint");
   el.btnHand.classList.add("is-holding");
@@ -1555,7 +1587,7 @@ el.btnHand.addEventListener("pointerdown", (e) => {
 });
 el.btnHand.addEventListener("pointermove", (e) => {
   if (!handHold.active || e.pointerId !== handHold.id) return;
-  if (Math.hypot(e.clientX - handHold.sx, e.clientY - handHold.sy) > 10) endHandHold();
+  if (!isPointerInHoldZone(el.btnHand, e, handHold.sx, handHold.sy)) endHandHold();
 });
 el.btnHand.addEventListener("pointerup", (e) => {
   if (e.pointerId !== handHold.id) return;
@@ -1581,9 +1613,12 @@ el.btnHand.addEventListener("contextmenu", (e) => e.preventDefault());
     st.active = false; st.id = null;
     btn.classList.remove("is-holding");
   };
+  btn.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+  btn.addEventListener("selectstart", (e) => e.preventDefault());
   btn.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || st.active) return;
+    if ((e.pointerType === "mouse" && e.button !== 0) || st.active) return;
     e.preventDefault();
+    try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
     st.active = true; st.id = e.pointerId; st.sx = e.clientX; st.sy = e.clientY; st.triggered = false;
     try { btn.setPointerCapture(e.pointerId); } catch {}
     wrap.classList.remove("show-hint");
@@ -1592,7 +1627,7 @@ el.btnHand.addEventListener("contextmenu", (e) => e.preventDefault());
   });
   btn.addEventListener("pointermove", (e) => {
     if (!st.active || e.pointerId !== st.id) return;
-    if (Math.hypot(e.clientX - st.sx, e.clientY - st.sy) > 10) end();
+    if (!isPointerInHoldZone(btn, e, st.sx, st.sy)) end();
   });
   btn.addEventListener("pointerup", (e) => {
     if (!st.active || e.pointerId !== st.id) return;
@@ -1630,6 +1665,7 @@ el.btnHand.addEventListener("keyup", (e) => {
    Web Audio (AudioWorklet PLL Sync) & Opt-In Microphone (11,025 Hz)
    ====================================================================== */
 async function ensureAudioStarted() {
+  if (tabHidden || document.visibilityState === "hidden") return false;
   if (audioCtx && audioNode) {
     if (audioCtx.state === "suspended") {
       try {
@@ -1709,6 +1745,7 @@ function resetAudioRing() {
 }
 
 function pumpAudioFrame() {
+  if (tabHidden || document.visibilityState === "hidden") return;
   if (!wasmMod || !audioCtx || !audioNode || audioCtx.state !== "running") return;
   if (!audioOutPtr) {
     wasmMod._web_audio_init(audioCtx.sampleRate);
@@ -2155,18 +2192,58 @@ function flushSramUrgently() {
   }
 }
 
+function suspendAudioForBackground() {
+  resetAudioRing();
+  if (audioNode) {
+    audioNode.port.postMessage({ type: "mute", muted: true });
+  }
+  if (audioCtx && audioCtx.state === "running") {
+    audioSuspendedForBg = true;
+    audioCtx.suspend().catch(() => {});
+  }
+}
+
+function resumeAudioFromBackground() {
+  resetAudioRing();
+  if (audioNode) {
+    audioNode.port.postMessage({ type: "mute", muted: !state.sound });
+  }
+  if (audioSuspendedForBg && audioCtx && audioCtx.state === "suspended") {
+    audioSuspendedForBg = false;
+    audioCtx.resume().catch(() => {});
+  }
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
+    tabHidden = true;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
     flushSramUrgently();
-    resetAudioRing();
+    suspendAudioForBackground();
     syncWakeLock();
   } else {
+    tabHidden = false;
+    lastRafTime = performance.now();
+    frameAccumMs = 0;
+    resumeAudioFromBackground();
     syncWakeLock();
+    if (running && !rafId && activeLoopTick) {
+      rafId = requestAnimationFrame(activeLoopTick);
+    }
   }
 });
 
 window.addEventListener("pagehide", () => {
+  tabHidden = true;
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
   flushSramUrgently();
+  suspendAudioForBackground();
 });
 
 window.addEventListener("beforeunload", (e) => {
@@ -2398,6 +2475,7 @@ async function sha256Hex(uint8) {
 
 function stopLoop() {
   running = false;
+  activeLoopTick = null;
   if (rafId) {
     cancelAnimationFrame(rafId);
     rafId = 0;
@@ -2447,7 +2525,10 @@ function startLoop() {
   syncWakeLock();
 
   const tick = (now) => {
-    if (!running) return;
+    if (!running || tabHidden || document.visibilityState === "hidden") {
+      rafId = 0;
+      return;
+    }
     try {
       const dt = Math.min(100, Math.max(0, now - lastRafTime));
       lastRafTime = now;
@@ -2493,12 +2574,19 @@ function startLoop() {
         updateInspector(false);
       }
 
-      rafId = requestAnimationFrame(tick);
+      if (running && !tabHidden && document.visibilityState !== "hidden") {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        rafId = 0;
+      }
     } catch (err) {
       handleRuntimeTrap(err);
     }
   };
-  rafId = requestAnimationFrame(tick);
+  activeLoopTick = tick;
+  if (!tabHidden && document.visibilityState !== "hidden") {
+    rafId = requestAnimationFrame(tick);
+  }
 }
 
 async function mountAndBootRom(romBytes, romMeta, { showToast = false } = {}) {
